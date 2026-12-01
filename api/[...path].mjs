@@ -5,8 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import express from "express";
 import dotenv from "dotenv";
-import { getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
 
 // server/questions.ts
 var EXAM_QUESTIONS = [
@@ -226,8 +224,6 @@ function loadFirebaseConfig() {
   };
 }
 var firebaseConfig = loadFirebaseConfig();
-var adminApp = getApps().length ? getApps()[0] : initializeApp({ projectId: firebaseConfig.projectId });
-var adminAuth = getAuth(adminApp);
 var activeSessionsByRoll = /* @__PURE__ */ new Map();
 var latestStepBySid = /* @__PURE__ */ new Map();
 var completedRolls = /* @__PURE__ */ new Map();
@@ -452,7 +448,10 @@ async function requireAdminAuth(req, res, next) {
     return;
   }
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
+    const { getApps, initializeApp } = await import("firebase-admin/app");
+    const { getAuth } = await import("firebase-admin/auth");
+    const adminApp = getApps().length ? getApps()[0] : initializeApp({ projectId: firebaseConfig.projectId });
+    const decoded = await getAuth(adminApp).verifyIdToken(idToken);
     const email = (decoded.email || "").toLowerCase();
     if (!decoded.email_verified || !ADMIN_EMAILS.includes(email)) {
       res.status(403).json({ error: "Administrator privileges required." });
@@ -1030,32 +1029,6 @@ async function createApp() {
     res.json({ reset: true });
   });
   return app;
-}
-async function startServer() {
-  const app = await createApp();
-  if (process.env.NODE_ENV !== "production") {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa"
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(process.cwd(), "dist");
-    app.use(express.static(distDir));
-    app.get("*", (_req, res) => {
-      res.sendFile(path.join(distDir, "index.html"));
-    });
-  }
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`ApexEval server listening on http://0.0.0.0:${PORT}`);
-  });
-}
-if (!process.env.VERCEL) {
-  startServer().catch((err) => {
-    console.error("Failed to start server:", err);
-    process.exit(1);
-  });
 }
 
 // server/vercel-handler.ts
