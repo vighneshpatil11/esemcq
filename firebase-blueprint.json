@@ -1,0 +1,460 @@
+{
+  "entities": {
+    "RollLock": {
+      "title": "RollLock",
+      "description": "Atomic duplicate-submission lock keyed by normalized 5-digit student roll number.",
+      "type": "object",
+      "properties": {
+        "rollNumber": {
+          "type": "string",
+          "description": "Normalized 5-digit student roll number.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{5}$"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the attempt lock was recorded."
+        }
+      },
+      "required": ["rollNumber", "submittedAt"]
+    },
+    "ExamSession": {
+      "title": "ExamSession",
+      "description": "Persistent examination session state per student for crash/reload recovery and authoritative timing.",
+      "type": "object",
+      "properties": {
+        "rollNumber": {
+          "type": "string",
+          "description": "Normalized 5-digit student roll number.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{5}$"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Unique backend session identifier.",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in_progress", "completed"],
+          "description": "Current examination session lifecycle status."
+        },
+        "activeIndex": {
+          "type": "integer",
+          "description": "Currently active question index (0-9)."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when exam started."
+        },
+        "activeEnteredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the current question was entered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last session sync."
+        },
+        "selections": {
+          "type": "array",
+          "description": "10-element list of selected options (A, B, C, D, or NONE)."
+        },
+        "timeSpentMs": {
+          "type": "array",
+          "description": "10-element list of milliseconds spent per question."
+        },
+        "locked": {
+          "type": "array",
+          "description": "10-element list of lock flags per question."
+        },
+        "sessionToken": {
+          "type": "string",
+          "description": "HMAC-signed session token for authoritative backend recovery.",
+          "minLength": 16,
+          "maxLength": 4096
+        },
+        "lastIdempotencyKey": {
+          "type": "string",
+          "description": "Last idempotency key applied to this session.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": [
+        "rollNumber",
+        "sessionId",
+        "status",
+        "activeIndex",
+        "startedAt",
+        "activeEnteredAt",
+        "updatedAt",
+        "selections",
+        "timeSpentMs",
+        "locked",
+        "sessionToken",
+        "lastIdempotencyKey"
+      ]
+    },
+    "SessionAnswer": {
+      "title": "SessionAnswer",
+      "description": "Per-question answer persistence record stored inside examSessions/{rollNumber}/answers/{questionId}.",
+      "type": "object",
+      "properties": {
+        "rollNumber": {
+          "type": "string",
+          "description": "Normalized 5-digit student roll number.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{5}$"
+        },
+        "questionIndex": {
+          "type": "integer",
+          "description": "Question index (0-9)."
+        },
+        "questionId": {
+          "type": "string",
+          "description": "Question identifier (q1..q10).",
+          "minLength": 2,
+          "maxLength": 4,
+          "pattern": "^q([1-9]|10)$"
+        },
+        "selectedOption": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "NONE"],
+          "description": "Selected option for this question."
+        },
+        "timeSpentMs": {
+          "type": "number",
+          "description": "Authoritative milliseconds recorded for this question."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "Whether this question's 30-second budget has expired."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "description": "Idempotency key of the mutation that saved this answer.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when answer was persisted."
+        }
+      },
+      "required": [
+        "rollNumber",
+        "questionIndex",
+        "questionId",
+        "selectedOption",
+        "timeSpentMs",
+        "locked",
+        "idempotencyKey",
+        "updatedAt"
+      ]
+    },
+    "IdempotencyRecord": {
+      "title": "IdempotencyRecord",
+      "description": "Immutable idempotency guard preventing duplicate answer/session mutations.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Unique idempotency key.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "questionIndex": {
+          "type": "integer",
+          "description": "Question index associated with this operation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when idempotency record was created."
+        }
+      },
+      "required": ["key", "questionIndex", "createdAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "Completed MCQ examination submission record for administrator review.",
+      "type": "object",
+      "properties": {
+        "rollNumber": {
+          "type": "string",
+          "description": "Normalized 5-digit student roll number.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{5}$"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of final submission."
+        },
+        "totalScore": {
+          "type": "integer",
+          "description": "Total marks obtained out of 200."
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Number of correctly answered questions."
+        },
+        "incorrectCount": {
+          "type": "integer",
+          "description": "Number of incorrectly answered questions."
+        },
+        "unansweredCount": {
+          "type": "integer",
+          "description": "Number of unanswered questions."
+        },
+        "totalTimeTaken": {
+          "type": "number",
+          "description": "Total seconds spent across all 10 questions."
+        },
+        "averageTimePerQuestion": {
+          "type": "number",
+          "description": "Average seconds spent per question."
+        },
+        "answers": {
+          "type": "array",
+          "description": "Ordered list of 10 question answer records."
+        },
+        "integrityToken": {
+          "type": "string",
+          "description": "Server-issued HMAC signature verifying authentic scoring.",
+          "minLength": 16,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "rollNumber",
+        "submittedAt",
+        "totalScore",
+        "correctCount",
+        "incorrectCount",
+        "unansweredCount",
+        "totalTimeTaken",
+        "averageTimePerQuestion",
+        "answers",
+        "integrityToken"
+      ]
+    },
+    "ExamReceipt": {
+      "title": "ExamReceipt",
+      "description": "Student-recoverable completion receipt stored without answer keys for revisit recovery.",
+      "type": "object",
+      "properties": {
+        "rollNumber": {
+          "type": "string",
+          "description": "Normalized 5-digit student roll number.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{5}$"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of final submission."
+        },
+        "totalScore": {
+          "type": "integer",
+          "description": "Total marks obtained out of 200."
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Number of correctly answered questions."
+        },
+        "incorrectCount": {
+          "type": "integer",
+          "description": "Number of incorrectly answered questions."
+        },
+        "unansweredCount": {
+          "type": "integer",
+          "description": "Number of unanswered questions."
+        },
+        "totalTimeTaken": {
+          "type": "number",
+          "description": "Total seconds spent across all 10 questions."
+        },
+        "averageTimePerQuestion": {
+          "type": "number",
+          "description": "Average seconds spent per question."
+        },
+        "answers": {
+          "type": "array",
+          "description": "Ordered list of 10 question answer records."
+        },
+        "integrityToken": {
+          "type": "string",
+          "description": "Server-issued HMAC signature verifying authentic scoring.",
+          "minLength": 16,
+          "maxLength": 128
+        },
+        "completionToken": {
+          "type": "string",
+          "description": "Server-issued completion receipt token for admin-approved answer review.",
+          "minLength": 16,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "rollNumber",
+        "submittedAt",
+        "totalScore",
+        "correctCount",
+        "incorrectCount",
+        "unansweredCount",
+        "totalTimeTaken",
+        "averageTimePerQuestion",
+        "answers",
+        "integrityToken",
+        "completionToken"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Publicly visible leaderboard entry published and updated only upon administrator approval.",
+      "type": "object",
+      "properties": {
+        "rollNumber": {
+          "type": "string",
+          "description": "Normalized 5-digit student roll number.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{5}$"
+        },
+        "totalScore": {
+          "type": "integer",
+          "description": "Approved total marks obtained out of 200."
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Approved count of correct answers."
+        },
+        "totalTimeTaken": {
+          "type": "number",
+          "description": "Total seconds taken across the examination."
+        },
+        "averageTimePerQuestion": {
+          "type": "number",
+          "description": "Average seconds per question."
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when administrator approved this leaderboard update."
+        },
+        "approvedBy": {
+          "type": "string",
+          "description": "Email of administrator who approved this entry.",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "rollNumber",
+        "totalScore",
+        "correctCount",
+        "totalTimeTaken",
+        "averageTimePerQuestion",
+        "approvedAt",
+        "approvedBy"
+      ]
+    },
+    "ExamConfig": {
+      "title": "ExamConfig",
+      "description": "Administrator-controlled examination visibility settings.",
+      "type": "object",
+      "properties": {
+        "revealCorrectAnswers": {
+          "type": "boolean",
+          "description": "Whether students may view correct answers after completing the exam."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last config update."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID or email of administrator who updated settings.",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": ["revealCorrectAnswers", "updatedAt", "updatedBy"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator identity record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email.",
+          "minLength": 3,
+          "maxLength": 128
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin was added."
+        }
+      },
+      "required": ["email", "addedAt"]
+    }
+  },
+  "firestore": {
+    "/rollLocks/{rollNumber}": {
+      "schema": { "$ref": "#/entities/RollLock" },
+      "description": "Duplicate attempt guard keyed by normalized 5-digit roll number."
+    },
+    "/examSessions/{rollNumber}": {
+      "schema": { "$ref": "#/entities/ExamSession" },
+      "description": "Persistent examination session document per roll number."
+    },
+    "/examSessions/{rollNumber}/answers/{questionId}": {
+      "schema": { "$ref": "#/entities/SessionAnswer" },
+      "description": "Per-question persisted answers for an active examination session."
+    },
+    "/examSessions/{rollNumber}/idempotency/{idempotencyKey}": {
+      "schema": { "$ref": "#/entities/IdempotencyRecord" },
+      "description": "Immutable idempotency keys preventing duplicate answer submissions."
+    },
+    "/submissions/{rollNumber}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Immutable examination submissions readable only by administrators."
+    },
+    "/examReceipts/{rollNumber}": {
+      "schema": { "$ref": "#/entities/ExamReceipt" },
+      "description": "Completed examination receipt recoverable by roll number on revisit."
+    },
+    "/leaderboard/{rollNumber}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Publicly visible leaderboard entries published only by administrators."
+    },
+    "/examConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ExamConfig" },
+      "description": "Global examination configuration (e.g., settings document)."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized administrators registry."
+    }
+  }
+}
