@@ -58,9 +58,21 @@ interface FirebaseConfigFile {
 }
 
 function loadFirebaseConfig(): FirebaseConfigFile {
-  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  const raw = fs.readFileSync(configPath, 'utf-8');
-  return JSON.parse(raw) as FirebaseConfigFile;
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname || process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname || process.cwd(), '..', 'firebase-applet-config.json'),
+  ];
+  for (const configPath of candidates) {
+    if (fs.existsSync(configPath)) {
+      const raw = fs.readFileSync(configPath, 'utf-8');
+      return JSON.parse(raw) as FirebaseConfigFile;
+    }
+  }
+  return {
+    projectId: process.env.FIREBASE_PROJECT_ID || 'mcq-eval-cd5c0',
+    firestoreDatabaseId: process.env.FIREBASE_DATABASE_ID || '(default)',
+  };
 }
 
 const firebaseConfig = loadFirebaseConfig();
