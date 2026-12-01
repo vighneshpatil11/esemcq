@@ -87,6 +87,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onNavigateLeaderboard,
 }) => {
   const [user, setUser] = useState<User | null>(null);
+  const [localAdminToken, setLocalAdminToken] = useState<string | null>(() =>
+    sessionStorage.getItem('apexeval_admin_token')
+  );
+  const [localAdminEmail, setLocalAdminEmail] = useState<string | null>(() =>
+    sessionStorage.getItem('apexeval_admin_email')
+  );
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
   const [authReady, setAuthReady] = useState(false);
   const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -113,30 +121,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const unsub = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
-      if (!currentUser) {
+      if (!currentUser && !localAdminToken) {
         setIsAuthorizedAdmin(false);
         setSubmissions([]);
       }
     });
     return () => unsub();
-  }, []);
+  }, [localAdminToken]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user && !localAdminToken) return;
     let cancelled = false;
 
     const verifyAndLoadKey = async () => {
       setAuthError(null);
       try {
-        const token = await user.getIdToken();
+        const token = localAdminToken || (user ? await user.getIdToken() : '');
+        if (!token) return;
         const verifyResp = await fetch(getApiUrl('/api/admin/verify'), {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (!verifyResp.ok) {
           if (!cancelled) {
+            if (localAdminToken) {
+              sessionStorage.removeItem('apexeval_admin_token');
+              sessionStorage.removeItem('apexeval_admin_email');
+              setLocalAdminToken(null);
+              setLocalAdminEmail(null);
+            }
             setIsAuthorizedAdmin(false);
             setAuthError(
-              'This Google account is not authorized for administrator access.'
+              'This account is not authorized for administrator access.'
             );
           }
           return;
@@ -165,7 +180,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, localAdminToken]);
 
   useEffect(() => {
     if (!isAuthorizedAdmin) return;
@@ -219,6 +234,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   }, [submissions, leaderboardByRoll]);
 
+  const activeAdminEmail = localAdminEmail || user?.email || '';
+
+  const getAdminToken = async (): Promise<string> => {
+    if (localAdminToken) return localAdminToken;
+    if (user) return user.getIdToken();
+    return '';
+  };
+
+  const handleEmailPasswordSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const resp = await fetch(getApiUrl('/api/admin/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: emailInput.trim(), password: passwordInput }),
+      });
+      const data = (await resp.json()) as { token?: string; email?: string; error?: string };
+      if (!resp.ok || !data.token || !data.email) {
+        setAuthError(data.error || 'Invalid administrator email or password.');
+        return;
+      }
+      sessionStorage.setItem('apexeval_admin_token', data.token);
+      sessionStorage.setItem('apexeval_admin_email', data.email);
+      setLocalAdminToken(data.token);
+      setLocalAdminEmail(data.email);
+      setPasswordInput('');
+    } catch {
+      setAuthError('Unable to reach authentication server.');
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
   const handleSignIn = async () => {
     setSigningIn(true);
     setAuthError(null);
@@ -234,6 +284,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleSignOut = async () => {
+    sessionStorage.removeItem('apexeval_admin_token');
+    sessionStorage.removeItem('apexeval_admin_email');
+    setLocalAdminToken(null);
+    setLocalAdminEmail(null);
     await signOut(auth);
     setIsAuthorizedAdmin(false);
     setSelectedSubmission(null);
@@ -479,17 +533,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       </header>
 
       <main className="flex-1 w-full max-w-6xl mx-auto p-4 sm:p-6 space-y-5">
-        {!authReady ? (
+        {!authReady && !localAdminToken ? (
           <div className="py-16 text-center text-sm text-slate-500">
             Checking authentication...
           </div>
-        ) : !user ? (
+        ) : !user && !localAdminToken ? (
           <div className="max-w-md mx-auto mt-8 bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 shadow-xs">
             <h1 className="font-display text-xl font-bold text-slate-900">
               Administrator Sign-In
             </h1>
             <p className="mt-1.5 text-sm text-slate-600">
-              Sign in with your authorized Google account to approve leaderboard updates, release correct answers, and export CSV reports.
+              Sign in with your administrator email and password or authorized Google account.
             </p>
             {authError && (
               <div className="mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
@@ -497,11 +551,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span>{authError}</span>
               </div>
             )}
+            <form onSubmit={(e) => void handleEmailPasswordSignIn(e)} className="mt-5 space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Admin Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="patilsavita3319@gmail.com"
+                  className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="Enter admin password"
+                  className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={signingIn}
+                className="w-full h-11 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                {signingIn ? 'Signing in...' : 'Sign in with Email'}
+              </button>
+            </form>
+            <div className="my-4 flex items-center gap-3 text-xs text-slate-400">
+              <div className="h-px flex-1 bg-slate-200" />
+              <span>or</span>
+              <div className="h-px flex-1 bg-slate-200" />
+            </div>
             <button
               type="button"
               disabled={signingIn}
               onClick={() => void handleSignIn()}
-              className="mt-5 w-full h-12 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-sm font-semibold transition-colors cursor-pointer"
+              className="w-full h-11 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:bg-slate-100 text-slate-800 text-sm font-semibold transition-colors cursor-pointer"
             >
               {signingIn ? 'Signing in...' : 'Sign in with Google'}
             </button>

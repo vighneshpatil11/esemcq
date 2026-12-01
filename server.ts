@@ -28,6 +28,7 @@ const ADMIN_EMAILS = (process.env.ADMIN_EMAIL || 'patilsavita3319@gmail.com')
   .split(',')
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean);
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
 
 function resolveSessionSecret(): string {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
@@ -313,6 +314,37 @@ interface AuthenticatedRequest extends Request {
   adminEmail?: string;
 }
 
+function signAdminToken(email: string): string {
+  const exp = Date.now() + 24 * 60 * 60 * 1000;
+  const encoded = Buffer.from(JSON.stringify({ email, exp }), 'utf-8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(`admin:${encoded}`).digest('base64url');
+  return `adm.${encoded}.${sig}`;
+}
+
+function verifyAdminToken(token: string): string | null {
+  if (!token.startsWith('adm.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, encoded, sig] = parts;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(`admin:${encoded}`).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as {
+      email?: string;
+      exp?: number;
+    };
+    if (!parsed.email || !parsed.exp || Date.now() > parsed.exp) return null;
+    if (!ADMIN_EMAILS.includes(parsed.email.toLowerCase())) return null;
+    return parsed.email.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 async function requireAdminAuth(
   req: AuthenticatedRequest,
   res: Response,
@@ -326,6 +358,12 @@ async function requireAdminAuth(
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken) {
     res.status(401).json({ error: 'Empty authorization token.' });
+    return;
+  }
+  const localAdminEmail = verifyAdminToken(idToken);
+  if (localAdminEmail) {
+    req.adminEmail = localAdminEmail;
+    next();
     return;
   }
   try {
@@ -956,6 +994,16 @@ export async function createApp() {
   });
 
   // 7. Admin verification & answer-key routes
+  app.post('/api/admin/login', (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!email || !ADMIN_EMAILS.includes(email) || password !== ADMIN_PASSWORD) {
+      res.status(401).json({ error: 'Invalid administrator email or password.' });
+      return;
+    }
+    res.json({ token: signAdminToken(email), email });
+  });
+
   app.get('/api/admin/verify', requireAdminAuth, (req: AuthenticatedRequest, res) => {
     res.json({
       authorized: true,
