@@ -7,7 +7,6 @@ import type { Request, Response, NextFunction } from 'express';
 import dotenv from 'dotenv';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { createServer as createViteServer } from 'vite';
 import { EXAM_QUESTIONS } from './server/questions.ts';
 import { normalizeRollNumberInput } from './src/types.ts';
 import type {
@@ -996,6 +995,7 @@ async function startServer() {
 
   // Vite middleware in development, static assets in production
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
