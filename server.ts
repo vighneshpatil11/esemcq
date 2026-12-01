@@ -7,8 +7,8 @@ import type { Request, Response, NextFunction } from 'express';
 import dotenv from 'dotenv';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { EXAM_QUESTIONS } from './server/questions.ts';
-import { normalizeRollNumberInput } from './src/types.ts';
+import { EXAM_QUESTIONS } from './server/questions';
+import { normalizeRollNumberInput } from './src/types';
 import type {
   AnswerRecord,
   ExamResultPayload,
@@ -60,8 +60,6 @@ interface FirebaseConfigFile {
 function loadFirebaseConfig(): FirebaseConfigFile {
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(import.meta.dirname || process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(import.meta.dirname || process.cwd(), '..', 'firebase-applet-config.json'),
   ];
   for (const configPath of candidates) {
     if (fs.existsSync(configPath)) {
