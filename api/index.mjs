@@ -190,6 +190,9 @@ function resolveSessionSecret() {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
     return process.env.SESSION_SECRET;
   }
+  if (process.env.VERCEL) {
+    return crypto.createHash("sha256").update(`apexeval:${process.env.FIREBASE_PROJECT_ID || "mcq-eval-cd5c0"}:${process.env.ADMIN_PASSWORD || "admin123"}`).digest("hex");
+  }
   const secretPath = path.join(os.tmpdir(), "apexeval-dev-session-secret");
   try {
     if (fs.existsSync(secretPath)) {
