@@ -1,0 +1,24 @@
+{
+  "name": "apexeval-functions",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Firebase Cloud Functions v2 backend for ApexEval Zero Data Loss MCQ Examination",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions,firestore:rules"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.2.0",
+    "firebase-functions": "^6.3.2"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "typescript": "^5.7.3"
+  }
+}

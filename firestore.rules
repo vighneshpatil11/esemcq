@@ -1,0 +1,563 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRollNumber(roll) {
+      return roll is string && roll.size() == 5 && roll.matches('^[0-9]{5}$');
+    }
+
+    function isValidQuestionId(qid) {
+      return qid is string && qid.size() >= 2 && qid.size() <= 4 && qid.matches('^q([1-9]|10)$');
+    }
+
+    function isRootAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'patilsavita3319@gmail.com';
+    }
+
+    function isAdmin() {
+      return isRootAdmin() || (
+        isSignedIn()
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidOption(opt) {
+      return opt is string && opt in ['A', 'B', 'C', 'D', 'NONE'];
+    }
+
+    function isValidTimeMs(ms) {
+      return ms is number && ms >= 0 && ms <= 30000;
+    }
+
+    function isValidOptionList10(arr) {
+      return arr is list
+        && arr.size() == 10
+        && isValidOption(arr[0]) && isValidOption(arr[1])
+        && isValidOption(arr[2]) && isValidOption(arr[3])
+        && isValidOption(arr[4]) && isValidOption(arr[5])
+        && isValidOption(arr[6]) && isValidOption(arr[7])
+        && isValidOption(arr[8]) && isValidOption(arr[9]);
+    }
+
+    function isValidTimeList10(arr) {
+      return arr is list
+        && arr.size() == 10
+        && isValidTimeMs(arr[0]) && isValidTimeMs(arr[1])
+        && isValidTimeMs(arr[2]) && isValidTimeMs(arr[3])
+        && isValidTimeMs(arr[4]) && isValidTimeMs(arr[5])
+        && isValidTimeMs(arr[6]) && isValidTimeMs(arr[7])
+        && isValidTimeMs(arr[8]) && isValidTimeMs(arr[9]);
+    }
+
+    function isValidBoolList10(arr) {
+      return arr is list
+        && arr.size() == 10
+        && arr[0] is bool && arr[1] is bool
+        && arr[2] is bool && arr[3] is bool
+        && arr[4] is bool && arr[5] is bool
+        && arr[6] is bool && arr[7] is bool
+        && arr[8] is bool && arr[9] is bool;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidRollLock(data, rollNumber) {
+      return data.keys().hasAll(['rollNumber', 'submittedAt'])
+        && data.keys().hasOnly(['rollNumber', 'submittedAt'])
+        && isValidRollNumber(data.rollNumber)
+        && data.rollNumber == rollNumber
+        && data.submittedAt == request.time;
+    }
+
+    function isValidExamSession(data, rollNumber) {
+      return data.keys().hasAll([
+          'rollNumber',
+          'sessionId',
+          'status',
+          'activeIndex',
+          'startedAt',
+          'activeEnteredAt',
+          'updatedAt',
+          'selections',
+          'timeSpentMs',
+          'locked',
+          'sessionToken',
+          'lastIdempotencyKey'
+        ])
+        && data.keys().hasOnly([
+          'rollNumber',
+          'sessionId',
+          'status',
+          'activeIndex',
+          'startedAt',
+          'activeEnteredAt',
+          'updatedAt',
+          'selections',
+          'timeSpentMs',
+          'locked',
+          'sessionToken',
+          'lastIdempotencyKey'
+        ])
+        && isValidRollNumber(data.rollNumber)
+        && data.rollNumber == rollNumber
+        && isValidId(data.sessionId)
+        && data.sessionId.size() >= 8
+        && data.status is string
+        && data.status in ['in_progress', 'completed']
+        && data.activeIndex is int
+        && data.activeIndex >= 0
+        && data.activeIndex <= 9
+        && data.startedAt is timestamp
+        && data.activeEnteredAt == request.time
+        && data.updatedAt == request.time
+        && isValidOptionList10(data.selections)
+        && isValidTimeList10(data.timeSpentMs)
+        && isValidBoolList10(data.locked)
+        && data.sessionToken is string
+        && data.sessionToken.size() >= 16
+        && data.sessionToken.size() <= 4096
+        && isValidId(data.lastIdempotencyKey);
+    }
+
+    function isValidSessionAnswer(data, rollNumber, questionId) {
+      return data.keys().hasAll([
+          'rollNumber',
+          'questionIndex',
+          'questionId',
+          'selectedOption',
+          'timeSpentMs',
+          'locked',
+          'idempotencyKey',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'rollNumber',
+          'questionIndex',
+          'questionId',
+          'selectedOption',
+          'timeSpentMs',
+          'locked',
+          'idempotencyKey',
+          'updatedAt'
+        ])
+        && isValidRollNumber(data.rollNumber)
+        && data.rollNumber == rollNumber
+        && data.questionIndex is int
+        && data.questionIndex >= 0
+        && data.questionIndex <= 9
+        && isValidQuestionId(data.questionId)
+        && data.questionId == questionId
+        && isValidOption(data.selectedOption)
+        && isValidTimeMs(data.timeSpentMs)
+        && data.locked is bool
+        && isValidId(data.idempotencyKey)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidIdempotencyRecord(data, key) {
+      return data.keys().hasAll(['key', 'questionIndex', 'createdAt'])
+        && data.keys().hasOnly(['key', 'questionIndex', 'createdAt'])
+        && isValidId(data.key)
+        && data.key == key
+        && data.questionIndex is int
+        && data.questionIndex >= 0
+        && data.questionIndex <= 9
+        && data.createdAt == request.time;
+    }
+
+    function isValidAnswerItem(item) {
+      return item is map
+        && item.keys().hasAll(['questionIndex', 'questionId', 'selectedOption', 'timeTaken', 'isCorrect', 'marks'])
+        && item.keys().hasOnly(['questionIndex', 'questionId', 'selectedOption', 'timeTaken', 'isCorrect', 'marks'])
+        && item.questionIndex is int
+        && item.questionIndex >= 0
+        && item.questionIndex <= 9
+        && isValidQuestionId(item.questionId)
+        && isValidOption(item.selectedOption)
+        && item.timeTaken is number
+        && item.timeTaken >= 0
+        && item.timeTaken <= 30
+        && item.isCorrect is bool
+        && item.marks is int
+        && item.marks >= 0
+        && item.marks <= 20;
+    }
+
+    function isValidSubmission(data, rollNumber) {
+      return data.keys().hasAll([
+          'rollNumber',
+          'submittedAt',
+          'totalScore',
+          'correctCount',
+          'incorrectCount',
+          'unansweredCount',
+          'totalTimeTaken',
+          'averageTimePerQuestion',
+          'answers',
+          'integrityToken'
+        ])
+        && data.keys().hasOnly([
+          'rollNumber',
+          'submittedAt',
+          'totalScore',
+          'correctCount',
+          'incorrectCount',
+          'unansweredCount',
+          'totalTimeTaken',
+          'averageTimePerQuestion',
+          'answers',
+          'integrityToken'
+        ])
+        && isValidRollNumber(data.rollNumber)
+        && data.rollNumber == rollNumber
+        && data.submittedAt == request.time
+        && data.totalScore is int
+        && data.totalScore >= 0
+        && data.totalScore <= 200
+        && data.correctCount is int
+        && data.correctCount >= 0
+        && data.correctCount <= 10
+        && data.incorrectCount is int
+        && data.incorrectCount >= 0
+        && data.incorrectCount <= 10
+        && data.unansweredCount is int
+        && data.unansweredCount >= 0
+        && data.unansweredCount <= 10
+        && (data.correctCount + data.incorrectCount + data.unansweredCount) == 10
+        && data.totalTimeTaken is number
+        && data.totalTimeTaken >= 0
+        && data.totalTimeTaken <= 300
+        && data.averageTimePerQuestion is number
+        && data.averageTimePerQuestion >= 0
+        && data.averageTimePerQuestion <= 30
+        && data.answers is list
+        && data.answers.size() == 10
+        && isValidAnswerItem(data.answers[0])
+        && isValidAnswerItem(data.answers[1])
+        && isValidAnswerItem(data.answers[2])
+        && isValidAnswerItem(data.answers[3])
+        && isValidAnswerItem(data.answers[4])
+        && isValidAnswerItem(data.answers[5])
+        && isValidAnswerItem(data.answers[6])
+        && isValidAnswerItem(data.answers[7])
+        && isValidAnswerItem(data.answers[8])
+        && isValidAnswerItem(data.answers[9])
+        && data.integrityToken is string
+        && data.integrityToken.size() >= 16
+        && data.integrityToken.size() <= 128;
+    }
+
+    function isValidExamReceipt(data, rollNumber) {
+      return data.keys().hasAll([
+          'rollNumber',
+          'submittedAt',
+          'totalScore',
+          'correctCount',
+          'incorrectCount',
+          'unansweredCount',
+          'totalTimeTaken',
+          'averageTimePerQuestion',
+          'answers',
+          'integrityToken',
+          'completionToken'
+        ])
+        && data.keys().hasOnly([
+          'rollNumber',
+          'submittedAt',
+          'totalScore',
+          'correctCount',
+          'incorrectCount',
+          'unansweredCount',
+          'totalTimeTaken',
+          'averageTimePerQuestion',
+          'answers',
+          'integrityToken',
+          'completionToken'
+        ])
+        && isValidRollNumber(data.rollNumber)
+        && data.rollNumber == rollNumber
+        && data.submittedAt == request.time
+        && data.totalScore is int
+        && data.totalScore >= 0
+        && data.totalScore <= 200
+        && data.correctCount is int
+        && data.correctCount >= 0
+        && data.correctCount <= 10
+        && data.incorrectCount is int
+        && data.incorrectCount >= 0
+        && data.incorrectCount <= 10
+        && data.unansweredCount is int
+        && data.unansweredCount >= 0
+        && data.unansweredCount <= 10
+        && (data.correctCount + data.incorrectCount + data.unansweredCount) == 10
+        && data.totalTimeTaken is number
+        && data.totalTimeTaken >= 0
+        && data.totalTimeTaken <= 300
+        && data.averageTimePerQuestion is number
+        && data.averageTimePerQuestion >= 0
+        && data.averageTimePerQuestion <= 30
+        && data.answers is list
+        && data.answers.size() == 10
+        && isValidAnswerItem(data.answers[0])
+        && isValidAnswerItem(data.answers[1])
+        && isValidAnswerItem(data.answers[2])
+        && isValidAnswerItem(data.answers[3])
+        && isValidAnswerItem(data.answers[4])
+        && isValidAnswerItem(data.answers[5])
+        && isValidAnswerItem(data.answers[6])
+        && isValidAnswerItem(data.answers[7])
+        && isValidAnswerItem(data.answers[8])
+        && isValidAnswerItem(data.answers[9])
+        && data.integrityToken is string
+        && data.integrityToken.size() >= 16
+        && data.integrityToken.size() <= 128
+        && data.completionToken is string
+        && data.completionToken.size() >= 16
+        && data.completionToken.size() <= 512;
+    }
+
+    function isValidLeaderboardEntry(data, rollNumber) {
+      return data.keys().hasAll([
+          'rollNumber',
+          'totalScore',
+          'correctCount',
+          'totalTimeTaken',
+          'averageTimePerQuestion',
+          'approvedAt',
+          'approvedBy'
+        ])
+        && data.keys().hasOnly([
+          'rollNumber',
+          'totalScore',
+          'correctCount',
+          'totalTimeTaken',
+          'averageTimePerQuestion',
+          'approvedAt',
+          'approvedBy'
+        ])
+        && isValidRollNumber(data.rollNumber)
+        && data.rollNumber == rollNumber
+        && data.totalScore is int
+        && data.totalScore >= 0
+        && data.totalScore <= 200
+        && data.correctCount is int
+        && data.correctCount >= 0
+        && data.correctCount <= 10
+        && data.totalTimeTaken is number
+        && data.totalTimeTaken >= 0
+        && data.totalTimeTaken <= 300
+        && data.averageTimePerQuestion is number
+        && data.averageTimePerQuestion >= 0
+        && data.averageTimePerQuestion <= 30
+        && data.approvedAt == request.time
+        && data.approvedBy is string
+        && data.approvedBy.size() >= 1
+        && data.approvedBy.size() <= 128;
+    }
+
+    function isValidExamConfig(data) {
+      return data.keys().hasAll(['revealCorrectAnswers', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['revealCorrectAnswers', 'updatedAt', 'updatedBy'])
+        && data.revealCorrectAnswers is bool
+        && data.updatedAt == request.time
+        && data.updatedBy is string
+        && data.updatedBy.size() >= 1
+        && data.updatedBy.size() <= 128;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'addedAt'])
+        && data.keys().hasOnly(['email', 'addedAt'])
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 128
+        && data.addedAt == request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // Persistent examination sessions keyed by normalized roll number
+    match /examSessions/{rollNumber} {
+      allow get: if isValidRollNumber(rollNumber);
+      allow list: if isRootAdmin();
+      allow create: if isValidRollNumber(rollNumber)
+        && isValidExamSession(incoming(), rollNumber)
+        && incoming().status == 'in_progress'
+        && incoming().startedAt == request.time
+        && !exists(/databases/$(database)/documents/rollLocks/$(rollNumber));
+      allow update: if isValidRollNumber(rollNumber)
+        && isValidExamSession(incoming(), rollNumber)
+        && existing().status == 'in_progress'
+        && incoming().rollNumber == existing().rollNumber
+        && incoming().sessionId == existing().sessionId
+        && incoming().startedAt == existing().startedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'activeIndex',
+          'activeEnteredAt',
+          'updatedAt',
+          'selections',
+          'timeSpentMs',
+          'locked',
+          'sessionToken',
+          'lastIdempotencyKey'
+        ]);
+      allow delete: if isAdmin();
+
+      // Per-question persisted answers (Master Gate on parent examSession)
+      match /answers/{questionId} {
+        allow get: if isValidRollNumber(rollNumber) && isValidQuestionId(questionId);
+        allow list: if isRootAdmin();
+        allow create: if isValidRollNumber(rollNumber)
+          && isValidQuestionId(questionId)
+          && isValidSessionAnswer(incoming(), rollNumber, questionId)
+          && get(/databases/$(database)/documents/examSessions/$(rollNumber)).data.status == 'in_progress';
+        allow update: if isValidRollNumber(rollNumber)
+          && isValidQuestionId(questionId)
+          && isValidSessionAnswer(incoming(), rollNumber, questionId)
+          && existing().locked == false
+          && incoming().rollNumber == existing().rollNumber
+          && incoming().questionId == existing().questionId
+          && incoming().questionIndex == existing().questionIndex
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'selectedOption',
+            'timeSpentMs',
+            'locked',
+            'idempotencyKey',
+            'updatedAt'
+          ])
+          && get(/databases/$(database)/documents/examSessions/$(rollNumber)).data.status == 'in_progress';
+        allow delete: if isAdmin();
+      }
+
+      // Immutable idempotency records (Master Gate on parent examSession)
+      match /idempotency/{idempotencyKey} {
+        allow get: if isValidRollNumber(rollNumber) && isValidId(idempotencyKey);
+        allow list: if isRootAdmin();
+        allow create: if isValidRollNumber(rollNumber)
+          && isValidId(idempotencyKey)
+          && isValidIdempotencyRecord(incoming(), idempotencyKey)
+          && get(/databases/$(database)/documents/examSessions/$(rollNumber)).data.status == 'in_progress';
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Duplicate-attempt lock keyed by normalized 5-digit roll number
+    match /rollLocks/{rollNumber} {
+      allow get: if isValidRollNumber(rollNumber);
+      allow list: if isRootAdmin();
+      allow create: if isValidRollNumber(rollNumber)
+        && isValidRollLock(incoming(), rollNumber)
+        && existsAfter(/databases/$(database)/documents/submissions/$(rollNumber))
+        && existsAfter(/databases/$(database)/documents/examReceipts/$(rollNumber));
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Immutable student submissions (readable only by administrators)
+    match /submissions/{rollNumber} {
+      allow get: if isAdmin();
+      allow list: if isRootAdmin();
+      allow create: if isValidRollNumber(rollNumber)
+        && isValidSubmission(incoming(), rollNumber)
+        && existsAfter(/databases/$(database)/documents/rollLocks/$(rollNumber))
+        && existsAfter(/databases/$(database)/documents/examReceipts/$(rollNumber));
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Student-recoverable completion receipt (no correctOption stored, single-doc get only)
+    match /examReceipts/{rollNumber} {
+      allow get: if isValidRollNumber(rollNumber);
+      allow list: if isRootAdmin();
+      allow create: if isValidRollNumber(rollNumber)
+        && isValidExamReceipt(incoming(), rollNumber)
+        && existsAfter(/databases/$(database)/documents/rollLocks/$(rollNumber))
+        && existsAfter(/databases/$(database)/documents/submissions/$(rollNumber));
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Public leaderboard (readable by all, written/updated only upon admin approval)
+    match /leaderboard/{rollNumber} {
+      allow get: if isValidRollNumber(rollNumber);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidRollNumber(rollNumber)
+        && isValidLeaderboardEntry(incoming(), rollNumber);
+      allow update: if isAdmin()
+        && isValidRollNumber(rollNumber)
+        && isValidLeaderboardEntry(incoming(), rollNumber)
+        && incoming().rollNumber == existing().rollNumber
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalScore',
+          'correctCount',
+          'totalTimeTaken',
+          'averageTimePerQuestion',
+          'approvedAt',
+          'approvedBy'
+        ]);
+      allow delete: if isAdmin() && isValidRollNumber(rollNumber);
+    }
+
+    // Global examination configuration (publicly readable settings doc, admin-writable)
+    match /examConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if isRootAdmin();
+      allow create: if isValidId(configId)
+        && isValidExamConfig(incoming())
+        && isAdmin();
+      allow update: if isValidId(configId)
+        && isValidExamConfig(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['revealCorrectAnswers', 'updatedAt', 'updatedBy'])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // Authorized administrators registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isRootAdmin();
+      allow create: if isValidId(uid)
+        && isValidAdminUser(incoming())
+        && isAdmin();
+      allow update: if isValidId(uid)
+        && isValidAdminUser(incoming())
+        && incoming().addedAt == existing().addedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'addedAt'])
+        && isAdmin();
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // Connection check probe document
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+  }
+}

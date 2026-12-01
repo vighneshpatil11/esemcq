@@ -1,0 +1,6 @@
+{
+  "name": "ApexEval — Timed MCQ Examination",
+  "description": "Mobile-first timed MCQ examination platform with server-verified speed scoring, duplicate roll protection, and administrator analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
