@@ -60,6 +60,8 @@ interface FirebaseConfigFile {
 function loadFirebaseConfig(): FirebaseConfigFile {
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname || process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname || process.cwd(), '..', 'firebase-applet-config.json'),
   ];
   for (const configPath of candidates) {
     if (fs.existsSync(configPath)) {
