@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   type User,
@@ -183,7 +184,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [user, localAdminToken]);
 
   useEffect(() => {
-    if (!isAuthorizedAdmin) return;
+    if (!isAuthorizedAdmin || !user) return;
 
     const unsubSubs = subscribeSubmissions(
       (docs) => {
@@ -247,23 +248,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setSigningIn(true);
     setAuthError(null);
     try {
-      const resp = await fetch(getApiUrl('/api/admin/login'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: emailInput.trim(), password: passwordInput }),
-      });
-      const data = (await resp.json()) as { token?: string; email?: string; error?: string };
-      if (!resp.ok || !data.token || !data.email) {
-        setAuthError(data.error || 'Invalid administrator email or password.');
-        return;
-      }
-      sessionStorage.setItem('apexeval_admin_token', data.token);
-      sessionStorage.setItem('apexeval_admin_email', data.email);
-      setLocalAdminToken(data.token);
-      setLocalAdminEmail(data.email);
+      await signInWithEmailAndPassword(auth, emailInput.trim(), passwordInput);
       setPasswordInput('');
-    } catch {
-      setAuthError('Unable to reach authentication server.');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Invalid administrator email or password.';
+      setAuthError(msg);
     } finally {
       setSigningIn(false);
     }
