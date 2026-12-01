@@ -580,7 +580,58 @@ export async function saveExamSubmissionAtomic(
           throw inner;
         }
       }
-      handleFirestoreError(error, OperationType.WRITE, path);
+
+      // Fallback: isolate atomic submission (rollLocks + submissions + examReceipts)
+      // in case examSessions/answers/idempotency rules rejected session cleanup.
+      try {
+        await runTransaction(db, async (tx) => {
+          const lockRef = doc(db, 'rollLocks', rollNumber);
+          const submissionRef = doc(db, 'submissions', rollNumber);
+          const receiptRef = doc(db, 'examReceipts', rollNumber);
+          const [lockSnap, receiptSnap] = await Promise.all([
+            tx.get(lockRef),
+            tx.get(receiptRef),
+          ]);
+          if (lockSnap.exists() || receiptSnap.exists()) {
+            throw new Error('ALREADY_SUBMITTED');
+          }
+          const canonicalAnswers = result.answers.map((a) => ({
+            questionIndex: a.questionIndex,
+            questionId: a.questionId,
+            selectedOption: a.selectedOption,
+            timeTaken: a.timeTaken,
+            isCorrect: a.isCorrect,
+            marks: a.marks,
+          }));
+          const baseSubmissionDoc = {
+            rollNumber: result.rollNumber,
+            submittedAt: serverTimestamp(),
+            totalScore: result.totalScore,
+            correctCount: result.correctCount,
+            incorrectCount: result.incorrectCount,
+            unansweredCount: result.unansweredCount,
+            totalTimeTaken: result.totalTimeTaken,
+            averageTimePerQuestion: result.averageTimePerQuestion,
+            answers: canonicalAnswers,
+            integrityToken: result.integrityToken,
+          };
+          tx.set(lockRef, {
+            rollNumber,
+            submittedAt: serverTimestamp(),
+          });
+          tx.set(submissionRef, baseSubmissionDoc);
+          tx.set(receiptRef, {
+            ...baseSubmissionDoc,
+            completionToken,
+          });
+        });
+        return;
+      } catch (fallbackErr) {
+        if (fallbackErr instanceof Error && fallbackErr.message === 'ALREADY_SUBMITTED') {
+          throw fallbackErr;
+        }
+        handleFirestoreError(fallbackErr, OperationType.WRITE, path);
+      }
     }
     throw error;
   }
