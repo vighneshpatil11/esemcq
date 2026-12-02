@@ -562,6 +562,14 @@ export async function createApp() {
     res.json({ ok: true, timestamp: Date.now() });
   });
 
+  app.get('/api/exam/config', (_req, res) => {
+    res.json({
+      totalQuestions: TOTAL_QUESTIONS,
+      secondsPerQuestion: QUESTION_DURATION_MS / 1000,
+      maxMarks: TOTAL_QUESTIONS * 20,
+    });
+  });
+
   // 1. Validate roll number eligibility without starting timer
   app.post('/api/exam/validate', async (req, res) => {
     const rawRoll = typeof req.body?.rollNumber === 'string' ? req.body.rollNumber : '';

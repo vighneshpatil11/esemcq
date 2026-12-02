@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -8,7 +8,7 @@ import {
   RotateCcw,
   ShieldCheck,
 } from 'lucide-react';
-import { fetchJsonWithRetry } from '../lib/api';
+import { fetchJsonWithRetry, getApiUrl } from '../lib/api';
 import { recoverRollStatusFromFirestore } from '../lib/firebase';
 import {
   normalizeRollNumberInput,
@@ -40,7 +40,19 @@ export const EntryScreen: React.FC<EntryScreenProps> = ({
   isOnline,
 }) => {
   const [rawRoll, setRawRoll] = useState('');
+  const [totalQuestions, setTotalQuestions] = useState<number>(10);
   const [verifiedState, setVerifiedState] = useState<VerifiedState | null>(null);
+
+  useEffect(() => {
+    fetch(getApiUrl('/api/exam/config'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg: { totalQuestions?: number } | null) => {
+        if (cfg?.totalQuestions && cfg.totalQuestions > 0) {
+          setTotalQuestions(cfg.totalQuestions);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -89,6 +101,7 @@ export const EntryScreen: React.FC<EntryScreenProps> = ({
         eligible?: boolean;
         alreadySubmitted?: boolean;
         normalizedRoll?: string;
+        totalQuestions?: number;
         error?: string;
       }>('/api/exam/validate', {
         method: 'POST',
@@ -99,6 +112,10 @@ export const EntryScreen: React.FC<EntryScreenProps> = ({
       if (!data.eligible || !data.normalizedRoll) {
         setError(data.error || 'This roll number is not eligible to start.');
         return;
+      }
+
+      if (data.totalQuestions && data.totalQuestions > 0) {
+        setTotalQuestions(data.totalQuestions);
       }
 
       setVerifiedState({ kind: 'ready', rollNumber: data.normalizedRoll });
@@ -204,7 +221,7 @@ export const EntryScreen: React.FC<EntryScreenProps> = ({
             <div className="border-t border-slate-200 pt-4 space-y-2.5 text-sm text-slate-700">
               <div className="flex items-center gap-2.5">
                 <Clock className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>10 questions · 30 seconds independent timer per question</span>
+                <span>{totalQuestions} questions · 30 seconds independent timer per question</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-slate-500 shrink-0" />
@@ -225,7 +242,7 @@ export const EntryScreen: React.FC<EntryScreenProps> = ({
                   Timed MCQ Examination
                 </h1>
                 <p className="mt-1 text-xs text-slate-500">
-                  10 Questions · 30s each · 200 Max Marks
+                  {totalQuestions} Questions · 30s each · {totalQuestions * 20} Max Marks
                 </p>
               </div>
 
@@ -369,7 +386,8 @@ export const EntryScreen: React.FC<EntryScreenProps> = ({
                       </button>
                     </div>
                     <p className="mt-2 text-xs sm:text-sm text-amber-900">
-                      Question {verifiedState.session.activeIndex + 1} of 10 ·{' '}
+                      Question {verifiedState.session.activeIndex + 1} of{' '}
+                      {verifiedState.session.selections.length || totalQuestions} ·{' '}
                       {verifiedState.savedCount} saved answer
                       {verifiedState.savedCount === 1 ? '' : 's'} preserved in Firestore.
                     </p>

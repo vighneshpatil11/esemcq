@@ -6,10 +6,9 @@ import path from "node:path";
 import express from "express";
 import dotenv from "dotenv";
 
-// server/questions.ts
-var EXAM_QUESTIONS = [
+// questions.json
+var questions_default = [
   {
-    index: 0,
     id: "q1",
     prompt: "Which HTTP status code indicates that a request succeeded and a new resource was created?",
     options: {
@@ -22,7 +21,6 @@ var EXAM_QUESTIONS = [
     explanation: "201 Created confirms that the request was fulfilled and resulted in one or more new resources being created."
   },
   {
-    index: 1,
     id: "q2",
     prompt: "What is the time complexity of searching for a target value in a sorted array using binary search?",
     options: {
@@ -35,7 +33,6 @@ var EXAM_QUESTIONS = [
     explanation: "Binary search halves the search interval at each comparison, giving logarithmic O(log n) worst-case complexity."
   },
   {
-    index: 2,
     id: "q3",
     prompt: "If a train travels 180 km in 2 hours and 30 minutes, what is its average speed?",
     options: {
@@ -48,7 +45,6 @@ var EXAM_QUESTIONS = [
     explanation: "2 hours 30 minutes equals 2.5 hours. Average speed = 180 / 2.5 = 72 km/h."
   },
   {
-    index: 3,
     id: "q4",
     prompt: "In relational databases, which SQL clause is used to filter grouped rows after aggregation?",
     options: {
@@ -61,7 +57,6 @@ var EXAM_QUESTIONS = [
     explanation: "WHERE filters individual rows before grouping, whereas HAVING filters groups created by GROUP BY."
   },
   {
-    index: 4,
     id: "q5",
     prompt: "Which data structure follows the Last-In, First-Out (LIFO) principle?",
     options: {
@@ -74,7 +69,6 @@ var EXAM_QUESTIONS = [
     explanation: "A stack pushes and pops elements from the top, enforcing Last-In, First-Out ordering."
   },
   {
-    index: 5,
     id: "q6",
     prompt: "A store applies a 20% discount to a $150 item and then adds 10% sales tax. What is the final price?",
     options: {
@@ -87,7 +81,6 @@ var EXAM_QUESTIONS = [
     explanation: "After a 20% discount, $150 becomes $120. Adding 10% tax ($12) yields $132."
   },
   {
-    index: 6,
     id: "q7",
     prompt: "Which protocol is primarily responsible for translating domain names into IP addresses?",
     options: {
@@ -100,7 +93,6 @@ var EXAM_QUESTIONS = [
     explanation: "The Domain Name System (DNS) resolves human-readable hostnames to numerical IP addresses."
   },
   {
-    index: 7,
     id: "q8",
     prompt: "In JavaScript, which array method returns a new array containing only elements that pass a test function?",
     options: {
@@ -113,7 +105,6 @@ var EXAM_QUESTIONS = [
     explanation: "Array.prototype.filter() creates a shallow copy containing elements for which the callback returns true."
   },
   {
-    index: 8,
     id: "q9",
     prompt: "What is the next number in the sequence: 3, 7, 15, 31, 63, ...?",
     options: {
@@ -126,7 +117,6 @@ var EXAM_QUESTIONS = [
     explanation: "Each term follows (2 \xD7 previous) + 1: (2 \xD7 63) + 1 = 127."
   },
   {
-    index: 9,
     id: "q10",
     prompt: "Which CSS unit represents 1% of the dynamic viewport height, accounting for mobile browser toolbars?",
     options: {
@@ -139,6 +129,18 @@ var EXAM_QUESTIONS = [
     explanation: "1dvh adapts dynamically as mobile browser address bars expand or retract."
   }
 ];
+
+// server/questions.ts
+var EXAM_QUESTIONS = questions_default.map(
+  (q, idx) => ({
+    index: idx,
+    id: q.id?.trim() || `q${idx + 1}`,
+    prompt: q.prompt,
+    options: q.options,
+    correctOption: q.correctOption,
+    explanation: q.explanation ?? ""
+  })
+);
 
 // src/types.ts
 function normalizeRollNumberInput(rawInput) {
@@ -603,6 +605,13 @@ async function createApp() {
   app.use(express.json({ limit: "64kb" }));
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, timestamp: Date.now() });
+  });
+  app.get("/api/exam/config", (_req, res) => {
+    res.json({
+      totalQuestions: TOTAL_QUESTIONS,
+      secondsPerQuestion: QUESTION_DURATION_MS / 1e3,
+      maxMarks: TOTAL_QUESTIONS * 20
+    });
   });
   app.post("/api/exam/validate", async (req, res) => {
     const rawRoll = typeof req.body?.rollNumber === "string" ? req.body.rollNumber : "";

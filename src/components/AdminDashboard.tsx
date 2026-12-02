@@ -437,7 +437,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       'Avg Time/Question (s)',
       'Leaderboard Status',
     ];
-    for (let i = 1; i <= 10; i++) {
+    const questionCount = Math.max(
+      adminQuestions.length,
+      ...filteredSubmissions.map((s) => s.answers?.length ?? 0),
+      1
+    );
+    for (let i = 1; i <= questionCount; i++) {
       headers.push(
         `Q${i} Selected`,
         `Q${i} Correct`,
@@ -459,7 +464,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         s.averageTimePerQuestion,
         isPublished ? 'Approved' : 'Pending',
       ];
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < questionCount; i++) {
         const ans = s.answers[i];
         const correctOpt = adminQuestions[i]?.correctOption || '';
         if (ans) {

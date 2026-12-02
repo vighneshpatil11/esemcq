@@ -217,11 +217,12 @@ export async function recoverRollStatusFromFirestore(
         return { status: 'completed', receipt: null };
       }
 
+      const qCount = Math.max(1, sessionData.selections?.length || 10);
       // Load individual persisted question answers using single-doc gets
       const answerSnaps = await withExponentialBackoff(
         () =>
           Promise.all(
-            Array.from({ length: 10 }, (_, idx) =>
+            Array.from({ length: qCount }, (_, idx) =>
               getDocFromServer(
                 doc(db, 'examSessions', rollNumber, 'answers', `q${idx + 1}`)
               )

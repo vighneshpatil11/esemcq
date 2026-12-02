@@ -409,9 +409,9 @@ export const ExamScreen: React.FC<ExamScreenProps> = ({
             </div>
           </div>
 
-          {/* Interactive 10-Question Navigator Strip */}
+          {/* Interactive Question Navigator Strip */}
           <div
-            className="grid grid-cols-10 gap-1 mt-2"
+            className="grid grid-cols-5 sm:grid-cols-10 gap-1 mt-2"
             role="navigation"
             aria-label="Question navigator"
           >
@@ -588,7 +588,7 @@ export const ExamScreen: React.FC<ExamScreenProps> = ({
             </h3>
             <p className="text-xs sm:text-sm text-slate-600">
               {networkWarning ||
-                'Verifying your 10 answers and final score with Firestore before completing...'}
+                `Verifying your ${questionState.totalQuestions} answers and final score with Firestore before completing...`}
             </p>
           </div>
         </div>

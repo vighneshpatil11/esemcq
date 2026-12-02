@@ -147,7 +147,7 @@ service cloud.firestore {
     }
 
     function isValidQuestionId(qid) {
-      return qid is string && qid.size() >= 2 && qid.size() <= 4 && qid.matches('^q([1-9]|10)$');
+      return qid is string && qid.size() >= 2 && qid.size() <= 16 && qid.matches('^q[0-9]+$');
     }
 
     // Google Sign-In sets email_verified == true; Email/Password sign-in may have email_verified == false.
@@ -200,33 +200,15 @@ service cloud.firestore {
     }
 
     function isValidOptionList10(arr) {
-      return arr is list
-        && arr.size() == 10
-        && isValidOption(arr[0]) && isValidOption(arr[1])
-        && isValidOption(arr[2]) && isValidOption(arr[3])
-        && isValidOption(arr[4]) && isValidOption(arr[5])
-        && isValidOption(arr[6]) && isValidOption(arr[7])
-        && isValidOption(arr[8]) && isValidOption(arr[9]);
+      return arr is list && arr.size() >= 1 && arr.size() <= 200;
     }
 
     function isValidTimeList10(arr) {
-      return arr is list
-        && arr.size() == 10
-        && isValidTimeMs(arr[0]) && isValidTimeMs(arr[1])
-        && isValidTimeMs(arr[2]) && isValidTimeMs(arr[3])
-        && isValidTimeMs(arr[4]) && isValidTimeMs(arr[5])
-        && isValidTimeMs(arr[6]) && isValidTimeMs(arr[7])
-        && isValidTimeMs(arr[8]) && isValidTimeMs(arr[9]);
+      return arr is list && arr.size() >= 1 && arr.size() <= 200;
     }
 
     function isValidBoolList10(arr) {
-      return arr is list
-        && arr.size() == 10
-        && arr[0] is bool && arr[1] is bool
-        && arr[2] is bool && arr[3] is bool
-        && arr[4] is bool && arr[5] is bool
-        && arr[6] is bool && arr[7] is bool
-        && arr[8] is bool && arr[9] is bool;
+      return arr is list && arr.size() >= 1 && arr.size() <= 200;
     }
 
     // ===============================================================
@@ -278,7 +260,7 @@ service cloud.firestore {
         && data.status in ['in_progress', 'completed']
         && data.activeIndex is int
         && data.activeIndex >= 0
-        && data.activeIndex <= 9
+        && data.activeIndex <= 199
         && data.startedAt is timestamp
         && data.activeEnteredAt == request.time
         && data.updatedAt == request.time
@@ -316,7 +298,7 @@ service cloud.firestore {
         && data.rollNumber == rollNumber
         && data.questionIndex is int
         && data.questionIndex >= 0
-        && data.questionIndex <= 9
+        && data.questionIndex <= 199
         && isValidQuestionId(data.questionId)
         && data.questionId == questionId
         && isValidOption(data.selectedOption)
@@ -333,7 +315,7 @@ service cloud.firestore {
         && data.key == key
         && data.questionIndex is int
         && data.questionIndex >= 0
-        && data.questionIndex <= 9
+        && data.questionIndex <= 199
         && data.createdAt == request.time;
     }
 
@@ -511,13 +493,13 @@ service cloud.firestore {
         && data.rollNumber == rollNumber
         && data.totalScore is int
         && data.totalScore >= 0
-        && data.totalScore <= 200
+        && data.totalScore <= 4000
         && data.correctCount is int
         && data.correctCount >= 0
-        && data.correctCount <= 10
+        && data.correctCount <= 200
         && data.totalTimeTaken is number
         && data.totalTimeTaken >= 0
-        && data.totalTimeTaken <= 300
+        && data.totalTimeTaken <= 6000
         && data.averageTimePerQuestion is number
         && data.averageTimePerQuestion >= 0
         && data.averageTimePerQuestion <= 30

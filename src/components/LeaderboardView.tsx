@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Award, Clock } from 'lucide-react';
 import { subscribePublicLeaderboard } from '../lib/firebase';
+import { getApiUrl } from '../lib/api';
 import type { LeaderboardEntry } from '../types';
 
 interface LeaderboardViewProps {
@@ -15,8 +16,20 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onNavigateAdmin,
 }) => {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
+  const [totalQuestions, setTotalQuestions] = useState<number>(10);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch(getApiUrl('/api/exam/config'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg: { totalQuestions?: number } | null) => {
+        if (cfg?.totalQuestions && cfg.totalQuestions > 0) {
+          setTotalQuestions(cfg.totalQuestions);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const unsub = subscribePublicLeaderboard(
@@ -132,10 +145,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                             )}
                           </td>
                           <td className="py-3 px-4 font-mono font-bold text-blue-700 tabular-nums">
-                            {entry.totalScore} / 200
+                            {entry.totalScore} / {totalQuestions * 20}
                           </td>
                           <td className="py-3 px-4 font-mono text-slate-700 tabular-nums">
-                            {entry.correctCount} / 10
+                            {entry.correctCount} / {totalQuestions}
                           </td>
                           <td className="py-3 px-4 font-mono text-slate-700 tabular-nums">
                             {entry.totalTimeTaken.toFixed(1)}s
@@ -175,7 +188,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                             )}
                           </p>
                           <p className="text-xs text-slate-500 font-mono flex items-center gap-1.5 tabular-nums">
-                            <span>{entry.correctCount}/10 correct</span>
+                            <span>{entry.correctCount}/{totalQuestions} correct</span>
                             <span>·</span>
                             <Clock className="w-3 h-3 inline" />
                             <span>{entry.totalTimeTaken.toFixed(1)}s</span>
