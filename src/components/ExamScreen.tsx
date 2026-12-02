@@ -198,6 +198,15 @@ export const ExamScreen: React.FC<ExamScreenProps> = ({
           return;
         }
 
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errMsg.includes('Missing or insufficient permissions') || errMsg.includes('permission-denied')) {
+          transitionTokenLockRef.current = '';
+          setIsTransitioning(false);
+          setIsConfirmingFinal(false);
+          setNetworkWarning(errMsg);
+          return;
+        }
+
         attempt += 1;
         const delayMs = computeBackoffDelayMs(attempt, 800, 8000);
         setNetworkWarning(
