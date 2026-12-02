@@ -514,6 +514,17 @@ export async function saveExamSubmissionAtomic(
             completionToken,
           });
 
+          const leaderboardRef = doc(db, 'leaderboard', rollNumber);
+          tx.set(leaderboardRef, {
+            rollNumber: result.rollNumber,
+            totalScore: result.totalScore,
+            correctCount: result.correctCount,
+            totalTimeTaken: result.totalTimeTaken,
+            averageTimePerQuestion: result.averageTimePerQuestion,
+            approvedAt: serverTimestamp(),
+            approvedBy: 'auto',
+          });
+
           if (sessionSnap.exists()) {
             const sessionData = sessionSnap.data() as ExamSessionDoc;
             if (sessionData.status === 'in_progress') {
@@ -624,6 +635,17 @@ export async function saveExamSubmissionAtomic(
           tx.set(receiptRef, {
             ...baseSubmissionDoc,
             completionToken,
+          });
+
+          const leaderboardRef = doc(db, 'leaderboard', rollNumber);
+          tx.set(leaderboardRef, {
+            rollNumber: result.rollNumber,
+            totalScore: result.totalScore,
+            correctCount: result.correctCount,
+            totalTimeTaken: result.totalTimeTaken,
+            averageTimePerQuestion: result.averageTimePerQuestion,
+            approvedAt: serverTimestamp(),
+            approvedBy: 'auto',
           });
         });
         return;

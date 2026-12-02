@@ -636,13 +636,21 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Public leaderboard (readable by all, written/updated/deleted only by administrators)
+    // Public leaderboard (readable by all, auto-published on submit, updated/deleted by admins)
     match /leaderboard/{rollNumber} {
       allow get: if isValidRollNumber(rollNumber) || isAdmin();
       allow list: if true;
-      allow create: if isAdmin()
-        && isValidRollNumber(rollNumber)
-        && isValidLeaderboardEntry(incoming(), rollNumber);
+      allow create: if isValidRollNumber(rollNumber)
+        && hasRequiredFields(incoming(), [
+          'rollNumber',
+          'totalScore',
+          'correctCount',
+          'totalTimeTaken',
+          'averageTimePerQuestion',
+          'approvedAt',
+          'approvedBy'
+        ])
+        && incoming().rollNumber == rollNumber;
       allow update: if isAdmin()
         && isValidRollNumber(rollNumber)
         && isValidLeaderboardEntry(incoming(), rollNumber)
