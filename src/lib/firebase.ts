@@ -217,7 +217,7 @@ export async function recoverRollStatusFromFirestore(
         return { status: 'completed', receipt: null };
       }
 
-      const qCount = Math.max(1, sessionData.selections?.length || 10);
+      const qCount = Math.max(1, session.selections?.length || 10);
       // Load individual persisted question answers using single-doc gets
       const answerSnaps = await withExponentialBackoff(
         () =>
