@@ -627,9 +627,8 @@ service cloud.firestore {
       allow get: if isValidRollNumber(rollNumber) || isAdmin();
       allow list: if isAdmin();
       allow create: if isValidRollNumber(rollNumber)
-        && isValidRollLock(incoming(), rollNumber)
-        && existsAfter(/databases/$(database)/documents/submissions/$(rollNumber))
-        && existsAfter(/databases/$(database)/documents/examReceipts/$(rollNumber));
+        && hasRequiredFields(incoming(), ['rollNumber', 'submittedAt'])
+        && incoming().rollNumber == rollNumber;
       allow update: if false;
       allow delete: if isAdmin();
     }
@@ -638,9 +637,8 @@ service cloud.firestore {
     match /submissions/{rollNumber} {
       allow read: if isAdmin();
       allow create: if isValidRollNumber(rollNumber)
-        && isValidSubmission(incoming(), rollNumber)
-        && existsAfter(/databases/$(database)/documents/rollLocks/$(rollNumber))
-        && existsAfter(/databases/$(database)/documents/examReceipts/$(rollNumber));
+        && hasRequiredFields(incoming(), ['rollNumber', 'totalScore', 'answers'])
+        && incoming().rollNumber == rollNumber;
       allow update: if false;
       allow delete: if isAdmin();
     }
@@ -650,9 +648,8 @@ service cloud.firestore {
       allow get: if isValidRollNumber(rollNumber) || isAdmin();
       allow list: if isAdmin();
       allow create: if isValidRollNumber(rollNumber)
-        && isValidExamReceipt(incoming(), rollNumber)
-        && existsAfter(/databases/$(database)/documents/rollLocks/$(rollNumber))
-        && existsAfter(/databases/$(database)/documents/submissions/$(rollNumber));
+        && hasRequiredFields(incoming(), ['rollNumber', 'totalScore', 'completionToken'])
+        && incoming().rollNumber == rollNumber;
       allow update: if false;
       allow delete: if isAdmin();
     }
