@@ -386,7 +386,8 @@ async function requireAdminAuth(
       : initializeApp({ projectId: firebaseConfig.projectId });
     const decoded = await getAuth(adminApp).verifyIdToken(idToken);
     const email = (decoded.email || '').toLowerCase();
-    if (!decoded.email_verified || !ADMIN_EMAILS.includes(email)) {
+    const isPasswordProvider = decoded.firebase?.sign_in_provider === 'password';
+    if ((!decoded.email_verified && !isPasswordProvider) || !ADMIN_EMAILS.includes(email)) {
       res.status(403).json({ error: 'Administrator privileges required.' });
       return;
     }

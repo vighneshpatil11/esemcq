@@ -1,5 +1,99 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following Firestore collections:
+//
+// Collection: examSessions
+// Document ID: {rollNumber} (5-digit numeric string, ^[0-9]{5}$)
+// Fields:
+//   - rollNumber: string (required, immutable, 5 digits matching doc ID)
+//   - sessionId: string (required, immutable, 8-128 chars ^[a-zA-Z0-9_-]+$)
+//   - status: string (required, 'in_progress' | 'completed'; immutable once 'completed')
+//   - activeIndex: int (required, 0..9)
+//   - startedAt: timestamp (required, immutable, == request.time on create)
+//   - activeEnteredAt: timestamp (required, == request.time)
+//   - updatedAt: timestamp (required, == request.time)
+//   - selections: list of 10 strings (required, each in ['A', 'B', 'C', 'D', 'NONE'])
+//   - timeSpentMs: list of 10 numbers (required, each 0..30000)
+//   - locked: list of 10 booleans (required)
+//   - sessionToken: string (required, 16..4096 chars)
+//   - lastIdempotencyKey: string (required, 1..128 chars ^[a-zA-Z0-9_-]+$)
+//
+// Subcollection: examSessions/{rollNumber}/answers
+// Document ID: {questionId} (^q([1-9]|10)$)
+// Fields:
+//   - rollNumber: string (required, immutable, 5 digits matching parent rollNumber)
+//   - questionIndex: int (required, immutable, 0..9)
+//   - questionId: string (required, immutable, matches doc ID)
+//   - selectedOption: string (required, 'A' | 'B' | 'C' | 'D' | 'NONE')
+//   - timeSpentMs: number (required, 0..30000)
+//   - locked: bool (required; once true, updates are forbidden)
+//   - idempotencyKey: string (required, 1..128 chars ^[a-zA-Z0-9_-]+$)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: examSessions/{rollNumber}/idempotency
+// Document ID: {idempotencyKey} (1-128 chars ^[a-zA-Z0-9_-]+$)
+// Fields (write-once, update: false):
+//   - key: string (required, matches doc ID)
+//   - questionIndex: int (required, 0..9)
+//   - createdAt: timestamp (required, == request.time)
+//
+// Collection: rollLocks
+// Document ID: {rollNumber} (5-digit numeric string, ^[0-9]{5}$)
+// Fields (write-once, update: false; created atomically with submissions & examReceipts):
+//   - rollNumber: string (required, 5 digits matching doc ID)
+//   - submittedAt: timestamp (required, == request.time)
+//
+// Collection: submissions
+// Document ID: {rollNumber} (5-digit numeric string, ^[0-9]{5}$)
+// Fields (write-once, update: false; admin-only read; created atomically with rollLocks & examReceipts):
+//   - rollNumber: string (required, 5 digits matching doc ID)
+//   - submittedAt: timestamp (required, == request.time)
+//   - totalScore: int (required, 0..200)
+//   - correctCount: int (required, 0..10)
+//   - incorrectCount: int (required, 0..10)
+//   - unansweredCount: int (required, 0..10; sum of counts == 10)
+//   - totalTimeTaken: number (required, 0..300)
+//   - averageTimePerQuestion: number (required, 0..30)
+//   - answers: list of 10 answer maps (required; each has questionIndex, questionId, selectedOption, timeTaken, isCorrect, marks)
+//   - integrityToken: string (required, 16..128 chars)
+//
+// Collection: examReceipts
+// Document ID: {rollNumber} (5-digit numeric string, ^[0-9]{5}$)
+// Fields (write-once, update: false; created atomically with rollLocks & submissions):
+//   - Same fields as submissions plus completionToken: string (required, 16..512 chars)
+//
+// Collection: leaderboard
+// Document ID: {rollNumber} (5-digit numeric string, ^[0-9]{5}$)
+// Fields (publicly readable, admin-managed):
+//   - rollNumber: string (required, immutable, 5 digits matching doc ID)
+//   - totalScore: int (required, 0..200)
+//   - correctCount: int (required, 0..10)
+//   - totalTimeTaken: number (required, 0..300)
+//   - averageTimePerQuestion: number (required, 0..30)
+//   - approvedAt: timestamp (required, == request.time)
+//   - approvedBy: string (required, 1..128 chars)
+//
+// Collection: examConfig
+// Document ID: {configId} (e.g., 'settings', 1-128 chars ^[a-zA-Z0-9_-]+$)
+// Fields (public single-doc get, admin-managed):
+//   - revealCorrectAnswers: bool (required)
+//   - updatedAt: timestamp (required, == request.time)
+//   - updatedBy: string (required, 1..128 chars)
+//
+// Collection: admins
+// Document ID: {uid} (Firebase Auth UID, 1-128 chars ^[a-zA-Z0-9_-]+$)
+// Fields:
+//   - email: string (required, valid email, 3..128 chars)
+//   - addedAt: timestamp (required, immutable, == request.time on create)
+//
+// Document: test/connection (public single-doc get probe)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
     // Global Safety Net: Default-deny catch-all
@@ -7,7 +101,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // --- Global Helpers ---
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
     function incoming() {
       return request.resource.data;
     }
@@ -16,12 +113,33 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
+    function isAuthenticated() {
       return request.auth != null;
     }
 
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isValidRollNumber(roll) {
@@ -32,18 +150,45 @@ service cloud.firestore {
       return qid is string && qid.size() >= 2 && qid.size() <= 4 && qid.matches('^q([1-9]|10)$');
     }
 
+    // Google Sign-In sets email_verified == true; Email/Password sign-in may have email_verified == false.
+    function isEmailPasswordAuth() {
+      return isAuthenticated()
+        && 'firebase' in request.auth.token
+        && 'sign_in_provider' in request.auth.token.firebase
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    function isVerifiedEmailAuth() {
+      return isAuthenticated()
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true;
+    }
+
+    function isTrustedAdminAuth() {
+      return isVerifiedEmailAuth() || isEmailPasswordAuth();
+    }
+
+    function hasAdminClaim() {
+      return isAuthenticated() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        ('role' in request.auth.token && request.auth.token.role == 'admin')
+      );
+    }
+
     function isRootAdmin() {
-      return isSignedIn()
-        && request.auth.token.email_verified == true
-        && request.auth.token.email == 'patilsavita3319@gmail.com';
+      return isTrustedAdminAuth()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'patilsavita3319@gmail.com';
     }
 
     function isAdmin() {
-      return isRootAdmin() || (
-        isSignedIn()
-        && request.auth.token.email_verified == true
-        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isRootAdmin()
+        || hasAdminClaim()
+        || (
+          isTrustedAdminAuth()
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
     }
 
     function isValidOption(opt) {
@@ -84,17 +229,20 @@ service cloud.firestore {
         && arr[8] is bool && arr[9] is bool;
     }
 
-    // --- Validation Blueprints ---
+    // ===============================================================
+    // Domain Validators (Called in both create and update rules)
+    // ===============================================================
+
     function isValidRollLock(data, rollNumber) {
-      return data.keys().hasAll(['rollNumber', 'submittedAt'])
-        && data.keys().hasOnly(['rollNumber', 'submittedAt'])
+      return hasRequiredFields(data, ['rollNumber', 'submittedAt'])
+        && hasOnlyAllowedFields(data, ['rollNumber', 'submittedAt'])
         && isValidRollNumber(data.rollNumber)
         && data.rollNumber == rollNumber
         && data.submittedAt == request.time;
     }
 
     function isValidExamSession(data, rollNumber) {
-      return data.keys().hasAll([
+      return hasRequiredFields(data, [
           'rollNumber',
           'sessionId',
           'status',
@@ -108,7 +256,7 @@ service cloud.firestore {
           'sessionToken',
           'lastIdempotencyKey'
         ])
-        && data.keys().hasOnly([
+        && hasOnlyAllowedFields(data, [
           'rollNumber',
           'sessionId',
           'status',
@@ -144,7 +292,7 @@ service cloud.firestore {
     }
 
     function isValidSessionAnswer(data, rollNumber, questionId) {
-      return data.keys().hasAll([
+      return hasRequiredFields(data, [
           'rollNumber',
           'questionIndex',
           'questionId',
@@ -154,7 +302,7 @@ service cloud.firestore {
           'idempotencyKey',
           'updatedAt'
         ])
-        && data.keys().hasOnly([
+        && hasOnlyAllowedFields(data, [
           'rollNumber',
           'questionIndex',
           'questionId',
@@ -179,8 +327,8 @@ service cloud.firestore {
     }
 
     function isValidIdempotencyRecord(data, key) {
-      return data.keys().hasAll(['key', 'questionIndex', 'createdAt'])
-        && data.keys().hasOnly(['key', 'questionIndex', 'createdAt'])
+      return hasRequiredFields(data, ['key', 'questionIndex', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['key', 'questionIndex', 'createdAt'])
         && isValidId(data.key)
         && data.key == key
         && data.questionIndex is int
@@ -191,8 +339,8 @@ service cloud.firestore {
 
     function isValidAnswerItem(item) {
       return item is map
-        && item.keys().hasAll(['questionIndex', 'questionId', 'selectedOption', 'timeTaken', 'isCorrect', 'marks'])
-        && item.keys().hasOnly(['questionIndex', 'questionId', 'selectedOption', 'timeTaken', 'isCorrect', 'marks'])
+        && hasRequiredFields(item, ['questionIndex', 'questionId', 'selectedOption', 'timeTaken', 'isCorrect', 'marks'])
+        && hasOnlyAllowedFields(item, ['questionIndex', 'questionId', 'selectedOption', 'timeTaken', 'isCorrect', 'marks'])
         && item.questionIndex is int
         && item.questionIndex >= 0
         && item.questionIndex <= 9
@@ -208,7 +356,7 @@ service cloud.firestore {
     }
 
     function isValidSubmission(data, rollNumber) {
-      return data.keys().hasAll([
+      return hasRequiredFields(data, [
           'rollNumber',
           'submittedAt',
           'totalScore',
@@ -220,7 +368,7 @@ service cloud.firestore {
           'answers',
           'integrityToken'
         ])
-        && data.keys().hasOnly([
+        && hasOnlyAllowedFields(data, [
           'rollNumber',
           'submittedAt',
           'totalScore',
@@ -272,7 +420,7 @@ service cloud.firestore {
     }
 
     function isValidExamReceipt(data, rollNumber) {
-      return data.keys().hasAll([
+      return hasRequiredFields(data, [
           'rollNumber',
           'submittedAt',
           'totalScore',
@@ -285,7 +433,7 @@ service cloud.firestore {
           'integrityToken',
           'completionToken'
         ])
-        && data.keys().hasOnly([
+        && hasOnlyAllowedFields(data, [
           'rollNumber',
           'submittedAt',
           'totalScore',
@@ -341,7 +489,7 @@ service cloud.firestore {
     }
 
     function isValidLeaderboardEntry(data, rollNumber) {
-      return data.keys().hasAll([
+      return hasRequiredFields(data, [
           'rollNumber',
           'totalScore',
           'correctCount',
@@ -350,7 +498,7 @@ service cloud.firestore {
           'approvedAt',
           'approvedBy'
         ])
-        && data.keys().hasOnly([
+        && hasOnlyAllowedFields(data, [
           'rollNumber',
           'totalScore',
           'correctCount',
@@ -380,8 +528,8 @@ service cloud.firestore {
     }
 
     function isValidExamConfig(data) {
-      return data.keys().hasAll(['revealCorrectAnswers', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['revealCorrectAnswers', 'updatedAt', 'updatedBy'])
+      return hasRequiredFields(data, ['revealCorrectAnswers', 'updatedAt', 'updatedBy'])
+        && hasOnlyAllowedFields(data, ['revealCorrectAnswers', 'updatedAt', 'updatedBy'])
         && data.revealCorrectAnswers is bool
         && data.updatedAt == request.time
         && data.updatedBy is string
@@ -390,20 +538,22 @@ service cloud.firestore {
     }
 
     function isValidAdminUser(data) {
-      return data.keys().hasAll(['email', 'addedAt'])
-        && data.keys().hasOnly(['email', 'addedAt'])
-        && data.email is string
+      return hasRequiredFields(data, ['email', 'addedAt'])
+        && hasOnlyAllowedFields(data, ['email', 'addedAt'])
+        && isValidEmail(data.email)
         && data.email.size() >= 3
         && data.email.size() <= 128
         && data.addedAt == request.time;
     }
 
-    // --- Collection Rules ---
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
 
-    // Persistent examination sessions keyed by normalized roll number
+    // Persistent examination sessions keyed by normalized 5-digit roll number
     match /examSessions/{rollNumber} {
-      allow get: if isValidRollNumber(rollNumber);
-      allow list: if isRootAdmin();
+      allow get: if isValidRollNumber(rollNumber) || isAdmin();
+      allow list: if isAdmin();
       allow create: if isValidRollNumber(rollNumber)
         && isValidExamSession(incoming(), rollNumber)
         && incoming().status == 'in_progress'
@@ -412,6 +562,7 @@ service cloud.firestore {
       allow update: if isValidRollNumber(rollNumber)
         && isValidExamSession(incoming(), rollNumber)
         && existing().status == 'in_progress'
+        && areImmutableFieldsUnchanged(['rollNumber', 'sessionId', 'startedAt'])
         && incoming().rollNumber == existing().rollNumber
         && incoming().sessionId == existing().sessionId
         && incoming().startedAt == existing().startedAt
@@ -430,16 +581,18 @@ service cloud.firestore {
 
       // Per-question persisted answers (Master Gate on parent examSession)
       match /answers/{questionId} {
-        allow get: if isValidRollNumber(rollNumber) && isValidQuestionId(questionId);
-        allow list: if isRootAdmin();
+        allow get: if (isValidRollNumber(rollNumber) && isValidQuestionId(questionId)) || isAdmin();
+        allow list: if isAdmin();
         allow create: if isValidRollNumber(rollNumber)
           && isValidQuestionId(questionId)
           && isValidSessionAnswer(incoming(), rollNumber, questionId)
+          && exists(/databases/$(database)/documents/examSessions/$(rollNumber))
           && get(/databases/$(database)/documents/examSessions/$(rollNumber)).data.status == 'in_progress';
         allow update: if isValidRollNumber(rollNumber)
           && isValidQuestionId(questionId)
           && isValidSessionAnswer(incoming(), rollNumber, questionId)
           && existing().locked == false
+          && areImmutableFieldsUnchanged(['rollNumber', 'questionId', 'questionIndex'])
           && incoming().rollNumber == existing().rollNumber
           && incoming().questionId == existing().questionId
           && incoming().questionIndex == existing().questionIndex
@@ -450,27 +603,29 @@ service cloud.firestore {
             'idempotencyKey',
             'updatedAt'
           ])
+          && exists(/databases/$(database)/documents/examSessions/$(rollNumber))
           && get(/databases/$(database)/documents/examSessions/$(rollNumber)).data.status == 'in_progress';
         allow delete: if isAdmin();
       }
 
-      // Immutable idempotency records (Master Gate on parent examSession)
+      // Write-once idempotency records (Master Gate on parent examSession)
       match /idempotency/{idempotencyKey} {
-        allow get: if isValidRollNumber(rollNumber) && isValidId(idempotencyKey);
-        allow list: if isRootAdmin();
+        allow get: if (isValidRollNumber(rollNumber) && isValidId(idempotencyKey)) || isAdmin();
+        allow list: if isAdmin();
         allow create: if isValidRollNumber(rollNumber)
           && isValidId(idempotencyKey)
           && isValidIdempotencyRecord(incoming(), idempotencyKey)
+          && exists(/databases/$(database)/documents/examSessions/$(rollNumber))
           && get(/databases/$(database)/documents/examSessions/$(rollNumber)).data.status == 'in_progress';
         allow update: if false;
         allow delete: if isAdmin();
       }
     }
 
-    // Duplicate-attempt lock keyed by normalized 5-digit roll number
+    // Duplicate-attempt lock keyed by normalized 5-digit roll number (create-only, no overwrite)
     match /rollLocks/{rollNumber} {
-      allow get: if isValidRollNumber(rollNumber);
-      allow list: if isRootAdmin();
+      allow get: if isValidRollNumber(rollNumber) || isAdmin();
+      allow list: if isAdmin();
       allow create: if isValidRollNumber(rollNumber)
         && isValidRollLock(incoming(), rollNumber)
         && existsAfter(/databases/$(database)/documents/submissions/$(rollNumber))
@@ -479,10 +634,9 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Immutable student submissions (readable only by administrators)
+    // Immutable student submissions (readable and deletable only by administrators, create-only)
     match /submissions/{rollNumber} {
-      allow get: if isAdmin();
-      allow list: if isRootAdmin();
+      allow read: if isAdmin();
       allow create: if isValidRollNumber(rollNumber)
         && isValidSubmission(incoming(), rollNumber)
         && existsAfter(/databases/$(database)/documents/rollLocks/$(rollNumber))
@@ -491,10 +645,10 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Student-recoverable completion receipt (no correctOption stored, single-doc get only)
+    // Student-recoverable completion receipt (single-doc get by rollNumber, admin read/delete, create-only)
     match /examReceipts/{rollNumber} {
-      allow get: if isValidRollNumber(rollNumber);
-      allow list: if isRootAdmin();
+      allow get: if isValidRollNumber(rollNumber) || isAdmin();
+      allow list: if isAdmin();
       allow create: if isValidRollNumber(rollNumber)
         && isValidExamReceipt(incoming(), rollNumber)
         && existsAfter(/databases/$(database)/documents/rollLocks/$(rollNumber))
@@ -503,9 +657,9 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Public leaderboard (readable by all, written/updated only upon admin approval)
+    // Public leaderboard (readable by all, written/updated/deleted only by administrators)
     match /leaderboard/{rollNumber} {
-      allow get: if isValidRollNumber(rollNumber);
+      allow get: if isValidRollNumber(rollNumber) || isAdmin();
       allow list: if true;
       allow create: if isAdmin()
         && isValidRollNumber(rollNumber)
@@ -513,6 +667,7 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidRollNumber(rollNumber)
         && isValidLeaderboardEntry(incoming(), rollNumber)
+        && areImmutableFieldsUnchanged(['rollNumber'])
         && incoming().rollNumber == existing().rollNumber
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'totalScore',
@@ -522,32 +677,37 @@ service cloud.firestore {
           'approvedAt',
           'approvedBy'
         ]);
-      allow delete: if isAdmin() && isValidRollNumber(rollNumber);
+      allow delete: if isAdmin();
     }
 
-    // Global examination configuration (publicly readable settings doc, admin-writable)
+    // Global examination configuration (public single-doc get, admin read/manage)
     match /examConfig/{configId} {
-      allow get: if isValidId(configId);
-      allow list: if isRootAdmin();
-      allow create: if isValidId(configId)
+      allow get: if isValidId(configId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(configId)
+        && isValidExamConfig(incoming());
+      allow update: if isAdmin()
+        && isValidId(configId)
         && isValidExamConfig(incoming())
-        && isAdmin();
-      allow update: if isValidId(configId)
-        && isValidExamConfig(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly(['revealCorrectAnswers', 'updatedAt', 'updatedBy'])
-        && isAdmin();
-      allow delete: if false;
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'revealCorrectAnswers',
+          'updatedAt',
+          'updatedBy'
+        ]);
+      allow delete: if isAdmin();
     }
 
-    // Authorized administrators registry
+    // Authorized administrators registry (strict PII protection)
     match /admins/{uid} {
-      allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
+      allow get: if isValidId(uid) && (isAdmin() || isOwner(uid));
       allow list: if isRootAdmin();
       allow create: if isValidId(uid)
         && isValidAdminUser(incoming())
         && isAdmin();
       allow update: if isValidId(uid)
         && isValidAdminUser(incoming())
+        && areImmutableFieldsUnchanged(['addedAt'])
         && incoming().addedAt == existing().addedAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'addedAt'])
         && isAdmin();
