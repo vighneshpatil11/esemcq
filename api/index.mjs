@@ -223,6 +223,7 @@ function loadFirebaseConfig() {
   }
   return {
     projectId: process.env.FIREBASE_PROJECT_ID || "mcq-eval-cd5c0",
+    apiKey: process.env.FIREBASE_API_KEY || "AIzaSyCIEYkHLHzDbPC9x185bnfak0qPhe1mSfU",
     firestoreDatabaseId: process.env.FIREBASE_DATABASE_ID || "(default)"
   };
 }
@@ -451,13 +452,30 @@ async function requireAdminAuth(req, res, next) {
     return;
   }
   try {
-    const { getApps, initializeApp } = await import("firebase-admin/app");
-    const { getAuth } = await import("firebase-admin/auth");
-    const adminApp = getApps().length ? getApps()[0] : initializeApp({ projectId: firebaseConfig.projectId });
-    const decoded = await getAuth(adminApp).verifyIdToken(idToken);
-    const email = (decoded.email || "").toLowerCase();
-    const isPasswordProvider = decoded.firebase?.sign_in_provider === "password";
-    if (!decoded.email_verified && !isPasswordProvider || !ADMIN_EMAILS.includes(email)) {
+    const apiKey = firebaseConfig.apiKey || process.env.FIREBASE_API_KEY || "AIzaSyCIEYkHLHzDbPC9x185bnfak0qPhe1mSfU";
+    const lookupResp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken })
+      }
+    );
+    if (!lookupResp.ok) {
+      res.status(401).json({ error: "Invalid or expired authentication token." });
+      return;
+    }
+    const lookupData = await lookupResp.json();
+    const userInfo = lookupData.users?.[0];
+    if (!userInfo || !userInfo.email) {
+      res.status(401).json({ error: "Invalid or expired authentication token." });
+      return;
+    }
+    const email = userInfo.email.toLowerCase();
+    const isPasswordProvider = Boolean(
+      userInfo.providerUserInfo?.some((p) => p.providerId === "password")
+    );
+    if (!userInfo.emailVerified && !isPasswordProvider || !ADMIN_EMAILS.includes(email)) {
       res.status(403).json({ error: "Administrator privileges required." });
       return;
     }
