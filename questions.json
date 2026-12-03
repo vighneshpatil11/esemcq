@@ -4,7 +4,7 @@
     "prompt": "Which HTTP status code indicates that a request succeeded and a new resource was created?",
     "options": {
       "A": "200 OK",
-      "B": "201 Created",
+      "B": "201 CreatedT",
       "C": "204 No Content",
       "D": "301 Moved Permanently"
     },
